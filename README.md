@@ -44,6 +44,30 @@ Limits (constants at the top of `Code.gs`):
 
 Rejected orders don't count toward the limits. Limits are kept in Apps Script's cache, so they reset if Google clears it.
 
+## 1c. Multiple shirts per order
+
+Customers build a basket: pick material, design, size and quantity, then **Tambah ke Pesanan**, and repeat
+for other shirts. Adding the same shirt again just increases its quantity.
+
+In the sheet, **each shirt is its own row** and all rows of one order share the same `Order ID`, timestamp and
+customer details. The sheet columns are unchanged, so no sheet edits are needed. To count shirts per design/size,
+filter or pivot on `Bahan`, `Desain`, `Ukuran` and sum `Jumlah`. To see one customer's order, filter by `Order ID`.
+
+Size limits (constants at the top of `Code.gs`; the page has matching `MAX_*` values in `index.html`):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `MAX_ITEMS_PER_ORDER` | 20 | Different shirt lines in one order |
+| `MAX_QTY_PER_ITEM` | 100 | Quantity of one line |
+| `MAX_TOTAL_QTY` | 300 | All shirts in one order |
+
+The script validates every line against the allowed materials, designs and sizes (`DESIGNS` in `Code.gs`).
+If you add or rename a design, update both `designs` in `index.html` and `DESIGNS` in `Code.gs`.
+
+After changing `Code.gs`, deploy a **new version** and check that the `/exec` URL shows
+`"version":"2026-12-27-multi-item"`. The page and the script should be deployed together; a page cached from before
+this change still works because the script accepts the old single-item fields.
+
 ## 2. Connect the form
 
 In `index.html`, set:

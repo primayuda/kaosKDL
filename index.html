@@ -40,7 +40,33 @@
     .field-hint.bad { color: #b91c1c; font-weight: 600; }
     input.invalid { border-color: #dc2626; background: #fef2f2; }
     select:disabled { background: #f3f4f6; color: #9ca3af; cursor: not-allowed; }
-    @media (max-width: 480px) { .materials { grid-template-columns: 1fr; } }
+    .row { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; }
+    .selection-summary { margin-top: 14px; padding: 10px 12px; background: #f5f3ff; border-radius: 8px; font-size: 14px; color: #4c1d95; }
+    .selection-summary.empty { background: #f3f4f6; color: #6b7280; }
+    button.btn-add { background: #fff; color: #5b21b6; border: 2px solid #5b21b6; margin-top: 12px; }
+    button.btn-add:hover { background: #f5f3ff; }
+    .add-msg { font-size: 13px; margin-top: 8px; min-height: 1.2em; }
+    .add-msg.ok { color: #047857; }
+    .add-msg.error { color: #b91c1c; font-weight: 600; }
+    .cart-empty { color: #6b7280; font-size: 14px; padding: 8px 0; }
+    .cart-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid #e5e7eb; }
+    .cart-row:last-of-type { border-bottom: none; }
+    .cart-row img { width: 64px; aspect-ratio: 518 / 306; object-fit: contain; border: 1px solid #e5e7eb; border-radius: 6px; background: #fff; flex: none; }
+    .cart-name { flex: 1; font-size: 14px; line-height: 1.35; }
+    .cart-name small { display: block; color: #6b7280; }
+    .stepper { display: flex; align-items: center; gap: 6px; flex: none; }
+    .stepper span { min-width: 28px; text-align: center; font-weight: 600; }
+    button.qty-btn { width: 32px; height: 32px; padding: 0; margin: 0; font-size: 18px; line-height: 1; border-radius: 6px; background: #ede9fe; color: #5b21b6; }
+    button.qty-btn:hover { background: #ddd6fe; }
+    button.remove-btn { width: 32px; height: 32px; padding: 0; margin: 0 0 0 4px; font-size: 18px; line-height: 1; border-radius: 6px; background: #fee2e2; color: #b91c1c; flex: none; }
+    button.remove-btn:hover { background: #fecaca; }
+    .cart-total { margin-top: 10px; padding-top: 10px; border-top: 2px solid #5b21b6; font-weight: 700; text-align: right; }
+    @media (max-width: 480px) {
+      .materials { grid-template-columns: 1fr; }
+      .row { grid-template-columns: 1fr; }
+      .cart-row { flex-wrap: wrap; }
+      .cart-name { flex-basis: calc(100% - 80px); }
+    }
   </style>
 </head>
 <body>
@@ -64,7 +90,6 @@
           <a href="images/jersey-flyer.jpg" target="_blank" rel="noopener" onclick="event.stopPropagation()">Lihat gambar lengkap</a>
         </div>
       </div>
-      <input type="hidden" name="bahan" id="bahan">
     </div>
 
     <!-- Design / Color Selection -->
@@ -74,23 +99,32 @@
       <div class="designs" id="designContainer">
         <div class="hint">Pilih bahan terlebih dahulu.</div>
       </div>
-      <input type="hidden" name="desain" id="desain">
     </div>
 
-    <!-- Size -->
+    <!-- Size, quantity, add to order. These fields have no "name" on purpose: the order lines are sent as JSON. -->
     <div class="card">
-      <label for="size">Ukuran</label>
-      <select name="size" id="size" required>
-        <option value="">-- Pilih Ukuran --</option>
-        <option value="XS">XS</option>
-        <option value="S">S</option>
-        <option value="M">M</option>
-        <option value="L">L</option>
-        <option value="XL">XL</option>
-        <option value="XXL">XXL</option>
-        <option value="XXXL">XXXL</option>
-        <option value="XXXXL">XXXXL</option>
-      </select>
+      <h2>Ukuran &amp; Jumlah</h2>
+      <p class="step-hint">Ingin memesan lebih dari satu kaos? Pilih bahan, desain, ukuran, dan jumlah, lalu klik <strong>Tambah ke Pesanan</strong>. Ulangi untuk kaos lain (bahan, warna, atau ukuran berbeda).</p>
+      <div class="row">
+        <div>
+          <label for="size">Ukuran</label>
+          <select id="size">
+            <option value="">-- Pilih Ukuran --</option>
+            <option value="XS">XS</option>
+            <option value="S">S</option>
+            <option value="M">M</option>
+            <option value="L">L</option>
+            <option value="XL">XL</option>
+            <option value="XXL">XXL</option>
+            <option value="XXXL">XXXL</option>
+            <option value="XXXXL">XXXXL</option>
+          </select>
+        </div>
+        <div>
+          <label for="jumlah">Jumlah</label>
+          <input type="number" id="jumlah" min="1" max="100" value="1" inputmode="numeric">
+        </div>
+      </div>
       <div class="size-chart">
         <table>
           <tr><th>SIZE (cm)</th><th>XS</th><th>S</th><th>M</th><th>L</th><th>XL</th><th>XXL</th><th>XXXL</th><th>XXXXL</th></tr>
@@ -99,12 +133,17 @@
         </table>
         <p>*Warna tampilan mungkin sedikit berbeda dengan hasil produksi karena penyesuaian tinta dan bahan. Ukuran harap mengikuti tabel size chart (gambar hanya sebagai ilustrasi).</p>
       </div>
+
+      <div class="selection-summary empty" id="selectionSummary">Pilih bahan dan desain di atas.</div>
+      <button type="button" class="btn-add" id="addBtn">+ Tambah ke Pesanan</button>
+      <div class="add-msg" id="addMsg" role="status"></div>
     </div>
 
-    <!-- Quantity -->
-    <div class="card">
-      <label for="jumlah">Jumlah</label>
-      <input type="number" name="jumlah" id="jumlah" min="1" max="100" value="1" required>
+    <!-- Order basket -->
+    <div class="card" id="cartCard">
+      <h2>Pesanan Anda</h2>
+      <div id="cartList"></div>
+      <div class="cart-total" id="cartTotal"></div>
     </div>
 
     <!-- Customer Info -->
@@ -257,13 +296,139 @@
     });
     kodeposEl.addEventListener('blur', () => { if (kodeposEl.value) checkKodepos(true); });
 
+    // ---- Order basket (several shirts per order) ----
+    const MAX_ITEMS = 20, MAX_QTY = 100, MAX_TOTAL = 300; // keep in sync with Code.gs
+    let currentMaterial = '';
+    let currentDesign = '';
+    let cart = []; // [{ bahan, desain, size, jumlah }]
+
+    const sizeEl = document.getElementById('size');
+    const jumlahEl = document.getElementById('jumlah');
+    const addMsgEl = document.getElementById('addMsg');
+    const summaryEl = document.getElementById('selectionSummary');
+    const cartListEl = document.getElementById('cartList');
+    const cartTotalEl = document.getElementById('cartTotal');
+
+    const totalQty = () => cart.reduce((sum, it) => sum + it.jumlah, 0);
+    const itemLabel = (it) => `${it.bahan} · ${it.desain} · ${it.size}`;
+
+    function mk(tag, className, text) {
+      const el = document.createElement(tag);
+      if (className) el.className = className;
+      if (text !== undefined) el.textContent = text;
+      return el;
+    }
+
+    function setAddMsg(text, type = '') {
+      addMsgEl.textContent = text;
+      addMsgEl.className = 'add-msg' + (type ? ' ' + type : '');
+    }
+
+    function updateSelectionSummary() {
+      if (currentMaterial && currentDesign) {
+        summaryEl.textContent = `Dipilih: ${currentMaterial} · ${currentDesign}`;
+        summaryEl.className = 'selection-summary';
+      } else {
+        summaryEl.textContent = currentMaterial ? 'Pilih desain / warna di atas.' : 'Pilih bahan dan desain di atas.';
+        summaryEl.className = 'selection-summary empty';
+      }
+    }
+
+    function designImage(it) {
+      const d = (designs[it.bahan] || []).find(x => `${x.id}. ${x.name}` === it.desain);
+      return d ? d.img : '';
+    }
+
+    function renderCart() {
+      cartListEl.replaceChildren();
+      if (!cart.length) {
+        cartListEl.append(mk('div', 'cart-empty', 'Belum ada kaos di pesanan. Pilih bahan, desain, ukuran, dan jumlah, lalu klik "Tambah ke Pesanan".'));
+        cartTotalEl.textContent = '';
+        return;
+      }
+      cart.forEach((it, i) => {
+        const row = mk('div', 'cart-row');
+
+        const img = mk('img');
+        img.src = designImage(it);
+        img.alt = it.desain;
+        row.append(img);
+
+        const name = mk('div', 'cart-name', `${it.bahan} · ${it.desain}`);
+        name.append(mk('small', '', `Ukuran ${it.size}`));
+        row.append(name);
+
+        const stepper = mk('div', 'stepper');
+        const minus = mk('button', 'qty-btn', '−');
+        minus.type = 'button';
+        minus.setAttribute('aria-label', 'Kurangi jumlah');
+        minus.disabled = it.jumlah <= 1;
+        minus.onclick = () => changeQty(i, -1);
+        const plus = mk('button', 'qty-btn', '+');
+        plus.type = 'button';
+        plus.setAttribute('aria-label', 'Tambah jumlah');
+        plus.onclick = () => changeQty(i, 1);
+        stepper.append(minus, mk('span', '', String(it.jumlah)), plus);
+        row.append(stepper);
+
+        const remove = mk('button', 'remove-btn', '×');
+        remove.type = 'button';
+        remove.setAttribute('aria-label', 'Hapus dari pesanan');
+        remove.onclick = () => { cart.splice(i, 1); renderCart(); setAddMsg(''); };
+        row.append(remove);
+
+        cartListEl.append(row);
+      });
+      cartTotalEl.textContent = `Total: ${totalQty()} kaos (${cart.length} jenis)`;
+    }
+
+    function changeQty(i, delta) {
+      const next = cart[i].jumlah + delta;
+      if (next < 1) return;
+      if (next > MAX_QTY) { setAddMsg(`Maksimal ${MAX_QTY} kaos per jenis.`, 'error'); return; }
+      if (totalQty() + delta > MAX_TOTAL) { setAddMsg(`Maksimal ${MAX_TOTAL} kaos dalam satu pesanan. Untuk jumlah lebih banyak, hubungi admin.`, 'error'); return; }
+      cart[i].jumlah = next;
+      renderCart();
+      setAddMsg('');
+    }
+
+    function addToCart() {
+      const qty = Number(jumlahEl.value);
+      if (!currentMaterial) return setAddMsg('Pilih bahan terlebih dahulu.', 'error');
+      if (!currentDesign) return setAddMsg('Pilih desain / warna terlebih dahulu.', 'error');
+      if (!sizeEl.value) return setAddMsg('Pilih ukuran terlebih dahulu.', 'error');
+      if (!Number.isInteger(qty) || qty < 1 || qty > MAX_QTY) return setAddMsg(`Jumlah harus antara 1 dan ${MAX_QTY}.`, 'error');
+      if (totalQty() + qty > MAX_TOTAL) return setAddMsg(`Maksimal ${MAX_TOTAL} kaos dalam satu pesanan. Untuk jumlah lebih banyak, hubungi admin.`, 'error');
+
+      const line = { bahan: currentMaterial, desain: currentDesign, size: sizeEl.value, jumlah: qty };
+      const existing = cart.find(it => it.bahan === line.bahan && it.desain === line.desain && it.size === line.size);
+      if (existing) {
+        if (existing.jumlah + qty > MAX_QTY) return setAddMsg(`Maksimal ${MAX_QTY} kaos per jenis.`, 'error');
+        existing.jumlah += qty; // same shirt again: just add to its quantity
+      } else {
+        if (cart.length >= MAX_ITEMS) return setAddMsg(`Maksimal ${MAX_ITEMS} jenis kaos dalam satu pesanan.`, 'error');
+        cart.push(line);
+      }
+
+      renderCart();
+      // Keep material + design selected so another size of the same shirt is quick to add.
+      sizeEl.value = '';
+      jumlahEl.value = 1;
+      setAddMsg(`✓ Ditambahkan: ${itemLabel(line)} × ${qty}. Pilih ukuran/desain lain untuk menambah kaos, atau lanjut isi data pemesan.`, 'ok');
+    }
+    document.getElementById('addBtn').addEventListener('click', addToCart);
+    renderCart();
+
     function selectMaterial(el) {
       document.querySelectorAll('.material').forEach(m => m.classList.remove('selected'));
       el.classList.add('selected');
       const material = el.dataset.material;
-      document.getElementById('bahan').value = material;
+      currentMaterial = material;
+      currentDesign = '';
+      setAddMsg('');
       document.getElementById('katunNote').style.display = material === 'Katun' ? 'block' : 'none';
       renderDesigns(material);
+      updateSelectionSummary();
     }
 
     function renderDesigns(material) {
@@ -276,19 +441,24 @@
         div.innerHTML = `<img src="${d.img}" alt="${d.name}" loading="lazy"><small>${d.id}. ${d.name}</small>`;
         container.appendChild(div);
       });
-      document.getElementById('desain').value = '';
     }
 
     function selectDesign(el, d) {
       document.querySelectorAll('.design').forEach(x => x.classList.remove('selected'));
       el.classList.add('selected');
-      document.getElementById('desain').value = `${d.id}. ${d.name}`;
+      currentDesign = `${d.id}. ${d.name}`;
+      setAddMsg('');
+      updateSelectionSummary();
     }
 
     function resetForm(form) {
       form.reset();
-      form.bahan.value = '';
-      form.desain.value = '';
+      cart = [];
+      currentMaterial = '';
+      currentDesign = '';
+      renderCart();
+      setAddMsg('');
+      updateSelectionSummary();
       document.querySelectorAll('.selected').forEach(el => el.classList.remove('selected'));
       document.getElementById('katunNote').style.display = 'none';
       updateKota();
@@ -301,8 +471,19 @@
       const form = e.target;
       const btn = document.getElementById('submitBtn');
 
-      if (!form.bahan.value || !form.desain.value) {
-        showMessage('Silakan pilih bahan dan desain terlebih dahulu.', 'error');
+      // A shirt that is selected but not yet added to the basket
+      const pending = currentMaterial && currentDesign && sizeEl.value
+        ? `${itemLabel({ bahan: currentMaterial, desain: currentDesign, size: sizeEl.value })} × ${Number(jumlahEl.value) || 1}`
+        : '';
+
+      if (!cart.length) {
+        showMessage(pending
+          ? `Kaos yang Anda pilih (${pending}) belum ditambahkan. Klik "Tambah ke Pesanan" terlebih dahulu.`
+          : 'Tambahkan minimal 1 kaos ke pesanan terlebih dahulu.', 'error');
+        document.getElementById('cartCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+      if (pending && !confirm(`Kaos ${pending} belum ditambahkan ke pesanan dan tidak akan ikut terkirim.\n\nKirim pesanan tanpa kaos ini?`)) {
         return;
       }
       checkKodepos(true);
@@ -320,6 +501,8 @@
 
       // URL-encoded body keeps this a "simple" CORS request (no preflight) and fills e.parameter in Apps Script
       const body = new URLSearchParams(new FormData(form));
+      body.set('items', JSON.stringify(cart));
+      const orderedTotal = totalQty();
 
       btn.disabled = true;
       btn.textContent = 'Mengirim...';
@@ -329,7 +512,7 @@
         const response = await fetch(SCRIPT_URL, { method: 'POST', body });
         const result = await response.json();
         if (result.result === 'success') {
-          showMessage(`Pesanan berhasil dikirim! Nomor order: ${result.orderId}. Kami akan menghubungi Anda via WhatsApp.`, 'success');
+          showMessage(`Pesanan berhasil dikirim! Nomor order: ${result.orderId} (${orderedTotal} kaos). Kami akan menghubungi Anda via WhatsApp.`, 'success');
           resetForm(form);
         } else {
           showMessage('Gagal mengirim: ' + (result.error || 'Unknown error'), 'error');
