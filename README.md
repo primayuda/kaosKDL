@@ -17,6 +17,33 @@ Static order form (`index.html` + `images/`) that saves orders to a Google Sheet
 > When you change `Code.gs` later, use **Deploy > Manage deployments > Edit > Version: New version**
 > so the same URL keeps working. "New deployment" creates a different URL.
 
+## 1b. Spam protection (Cloudflare Turnstile + limits)
+
+The script only accepts orders that carry a valid Turnstile token, so scripts hitting the URL directly are rejected.
+
+1. Cloudflare dashboard > **Turnstile** > **Add widget**. Hostnames: `kdl.or.id` (add `localhost` while testing).
+   Widget mode: Managed. Copy the **Site key** and **Secret key**.
+2. Apps Script > **Project Settings** (gear) > **Script Properties** > add `TURNSTILE_SECRET` = your **secret key**.
+   Never put the secret in the code or in git.
+3. In `index.html`, the `data-sitekey` value of `<div class="cf-turnstile">` is set to the production site key
+   (`0x4AAAAAAHELsmxlAB8qIeOA`). The site key is public. If you create a new widget, replace it here.
+   Never put the secret key in the repo.
+4. The script now calls an external service, so Google asks for a new permission. In the editor pick
+   `checkConfig` and click **Run**, approve the permission, and read the **Execution log**: it should say
+   `OK: secret key is valid ...`. Then **Deploy > Manage deployments > Edit > New version > Deploy**.
+5. Verify the deployment: open the `/exec` URL. It should show `"version":"2026-12-27-turnstile","captcha":true`.
+   An older deployment shows no `version`.
+
+Limits (constants at the top of `Code.gs`):
+
+| Setting | Default | Effect |
+|---|---|---|
+| `DUPLICATE_WINDOW_SEC` | 600 | Same phone + same material/design/size/quantity within 10 min is rejected |
+| `MAX_ORDERS_PER_PHONE_PER_HOUR` | 5 | Orders per WhatsApp number per hour |
+| `MAX_ORDERS_PER_HOUR` | 100 | Successful orders for the whole site per hour |
+
+Rejected orders don't count toward the limits. Limits are kept in Apps Script's cache, so they reset if Google clears it.
+
 ## 2. Connect the form
 
 In `index.html`, set:

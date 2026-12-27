@@ -5,13 +5,53 @@ const HEADERS = ['Timestamp', 'Order ID', 'Nama', 'WhatsApp', 'Email', 'Alamat',
 const BAHAN = ['Katun', 'Jersey'];
 const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL', 'XXXXL'];
 
+// --- Abuse protection (tune to taste) ---
+const DUPLICATE_WINDOW_SEC = 600;        // identical order from the same phone within 10 min is rejected
+const MAX_ORDERS_PER_PHONE_PER_HOUR = 5; // per WhatsApp number
+const MAX_ORDERS_PER_HOUR = 100;         // whole site, successful orders only
+const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
+// The Turnstile SECRET key is NOT stored here (this repo is public).
+// Add it in Apps Script: Project Settings > Script Properties > TURNSTILE_SECRET.
+
 /** Run once from the editor to create the Orders sheet with headers. */
 function setup() {
   getSheet_();
 }
 
+// Bump this when you change the script, so you can confirm a deployment is live: open the /exec URL.
+const VERSION = '2026-12-27-turnstile';
+
 function doGet() {
-  return json_({ result: 'ok', message: 'Kaos order endpoint is running.' });
+  const secret = PropertiesService.getScriptProperties().getProperty('TURNSTILE_SECRET');
+  return json_({ result: 'ok', message: 'Kaos order endpoint is running.', version: VERSION, captcha: !!secret });
+}
+
+/**
+ * Run this from the Apps Script editor (select checkConfig > Run) after adding TURNSTILE_SECRET.
+ * It also triggers Google's permission prompt for contacting Cloudflare. Read the result in the
+ * Execution log. Sends a dummy token, so Cloudflare answers "invalid-input-response" when your
+ * secret key is correct and "invalid-input-secret" when it is wrong.
+ */
+function checkConfig() {
+  const secret = PropertiesService.getScriptProperties().getProperty('TURNSTILE_SECRET');
+  if (!secret) {
+    Logger.log('FAIL: Script property TURNSTILE_SECRET is not set (Project Settings > Script Properties).');
+    return;
+  }
+  const res = UrlFetchApp.fetch(TURNSTILE_VERIFY_URL, {
+    method: 'post',
+    payload: { secret: secret, response: 'dummy-token-for-config-check' },
+    muteHttpExceptions: true
+  });
+  const data = JSON.parse(res.getContentText());
+  const codes = data['error-codes'] || [];
+  if (codes.indexOf('invalid-input-secret') !== -1) {
+    Logger.log('FAIL: Cloudflare rejected the secret key. Re-copy the SECRET key (not the site key).');
+  } else if (codes.indexOf('invalid-input-response') !== -1) {
+    Logger.log('OK: secret key is valid and Cloudflare is reachable. Version ' + VERSION);
+  } else {
+    Logger.log('UNEXPECTED response from Cloudflare: ' + res.getContentText());
+  }
 }
 
 function doPost(e) {
@@ -23,12 +63,20 @@ function doPost(e) {
   const error = validate_(p);
   if (error) return json_({ result: 'error', error: error });
 
+  // Proves the request came from a real visitor on our page, not a script hitting the URL directly.
+  const captchaError = verifyTurnstile_(p['cf-turnstile-response']);
+  if (captchaError) return json_({ result: 'error', error: captchaError });
+
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) {
     return json_({ result: 'error', error: 'Server sedang sibuk, silakan coba lagi.' });
   }
 
   try {
+    // Duplicate / burst limits (checked under the lock so counters stay accurate).
+    const limitError = limitError_(p);
+    if (limitError) return json_({ result: 'error', error: limitError });
+
     const sheet = getSheet_();
     const now = new Date();
     const orderId = 'ORD-' + Utilities.formatDate(now, 'Asia/Jakarta', 'yyyyMMdd-HHmmss')
@@ -59,6 +107,7 @@ function doPost(e) {
       throw new Error('Kolom tidak ditemukan di sheet: ' + unknown.join(', '));
     }
     sheet.appendRow(headerRow.map(h => (h in order ? order[h] : '')));
+    recordOrder_(p);
 
     return json_({ result: 'success', orderId: orderId });
   } catch (err) {
@@ -81,6 +130,73 @@ function validate_(p) {
   const qty = parseInt(p.jumlah, 10);
   if (!(qty >= 1 && qty <= 100)) return 'Jumlah harus 1 - 100.';
   return null;
+}
+
+/** Cloudflare Turnstile server-side check. Returns an error message, or null when verified. */
+function verifyTurnstile_(token) {
+  const secret = PropertiesService.getScriptProperties().getProperty('TURNSTILE_SECRET');
+  if (!secret) return 'Verifikasi keamanan belum dikonfigurasi di server (TURNSTILE_SECRET).';
+  if (!token) return 'Verifikasi keamanan belum selesai. Muat ulang halaman lalu coba lagi.';
+  try {
+    const res = UrlFetchApp.fetch(TURNSTILE_VERIFY_URL, {
+      method: 'post',
+      payload: { secret: secret, response: String(token) },
+      muteHttpExceptions: true
+    });
+    const data = JSON.parse(res.getContentText());
+    return data.success ? null : 'Verifikasi keamanan gagal. Silakan coba lagi.';
+  } catch (err) {
+    return 'Verifikasi keamanan tidak dapat diproses. Silakan coba lagi.';
+  }
+}
+
+// "+62 812-3456", "62812...", "0812..." all become "0812..." so one phone = one key.
+function normalizePhone_(v) {
+  const digits = String(v || '').replace(/\D/g, '');
+  return digits.indexOf('62') === 0 ? '0' + digits.slice(2) : digits;
+}
+
+function hash_(s) {
+  return Utilities.base64EncodeWebSafe(
+    Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s));
+}
+
+function hourBucket_() {
+  return Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyyMMddHH');
+}
+
+function orderSignature_(p) {
+  return hash_([normalizePhone_(p.whatsapp), p.bahan, p.desain, p.size, parseInt(p.jumlah, 10)].join('|'));
+}
+
+/** Returns an error message if this order is a duplicate or over the rate limits, else null. */
+function limitError_(p) {
+  const cache = CacheService.getScriptCache();
+  const hour = hourBucket_();
+  const phone = normalizePhone_(p.whatsapp);
+
+  if (cache.get('dup:' + orderSignature_(p))) {
+    return 'Pesanan yang sama baru saja kami terima. Jika ingin memesan lagi, mohon tunggu beberapa menit.';
+  }
+  if (Number(cache.get('ph:' + phone + ':' + hour) || 0) >= MAX_ORDERS_PER_PHONE_PER_HOUR) {
+    return 'Terlalu banyak pesanan dari nomor ini dalam satu jam. Silakan coba lagi nanti atau hubungi admin.';
+  }
+  if (Number(cache.get('all:' + hour) || 0) >= MAX_ORDERS_PER_HOUR) {
+    return 'Pesanan sedang sangat ramai. Silakan coba lagi beberapa saat lagi atau hubungi admin.';
+  }
+  return null;
+}
+
+/** Called after a successful write: remember the order for duplicate and rate checks. */
+function recordOrder_(p) {
+  const cache = CacheService.getScriptCache();
+  const hour = hourBucket_();
+  const phoneKey = 'ph:' + normalizePhone_(p.whatsapp) + ':' + hour;
+  const allKey = 'all:' + hour;
+
+  cache.put('dup:' + orderSignature_(p), '1', DUPLICATE_WINDOW_SEC);
+  cache.put(phoneKey, String(Number(cache.get(phoneKey) || 0) + 1), 3600);
+  cache.put(allKey, String(Number(cache.get(allKey) || 0) + 1), 3600);
 }
 
 // Trim, cap length, and neutralise spreadsheet formula injection (=, +, -, @).

@@ -147,11 +147,15 @@
       <input type="text" name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
     </div>
 
+    <!-- Cloudflare Turnstile (site key is public and safe to commit; the secret key lives only in Apps Script) -->
+    <div class="cf-turnstile" data-sitekey="0x4AAAAAAHELsmxlAB8qIeOA" data-language="id" style="margin-top:16px;"></div>
+
     <button type="submit" id="submitBtn">Kirim Pesanan</button>
   </form>
 
   <div id="message" role="status"></div>
 
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
   <script src="data/wilayah.js"></script>
   <script src="data/kodepos.js"></script>
   <script>
@@ -307,6 +311,13 @@
         return;
       }
 
+      // Turnstile adds a hidden "cf-turnstile-response" field to the form once the visitor passes the check
+      const captcha = form.querySelector('[name="cf-turnstile-response"]');
+      if (!captcha || !captcha.value) {
+        showMessage('Mohon selesaikan verifikasi keamanan terlebih dahulu. Jika tidak muncul, muat ulang halaman.', 'error');
+        return;
+      }
+
       // URL-encoded body keeps this a "simple" CORS request (no preflight) and fills e.parameter in Apps Script
       const body = new URLSearchParams(new FormData(form));
 
@@ -327,6 +338,7 @@
         showMessage('Terjadi kesalahan jaringan. Silakan coba lagi.', 'error');
         console.error(err);
       } finally {
+        if (window.turnstile) turnstile.reset(); // tokens are single-use
         btn.disabled = false;
         btn.textContent = 'Kirim Pesanan';
       }
