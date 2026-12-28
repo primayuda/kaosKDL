@@ -2,10 +2,10 @@ const SHEET_NAME = 'Orders';
 const HEADERS = ['Timestamp', 'Order ID', 'Nama', 'WhatsApp', 'Email', 'Alamat',
                  'Kota', 'Provinsi', 'Kode Pos',
                  'Bahan', 'Desain', 'Ukuran', 'Jumlah',
-                 'Harga Satuan', 'Subtotal', 'Ongkir', 'Total Bayar',
+                 'Harga Satuan', 'Subtotal', 'Ongkir', 'Kode Unik', 'Total Bayar',
                  'Catatan', 'Status'];
 // Money columns. Added automatically to an existing sheet if missing (appended after the last column).
-const MONEY_HEADERS = ['Harga Satuan', 'Subtotal', 'Ongkir', 'Total Bayar'];
+const MONEY_HEADERS = ['Harga Satuan', 'Subtotal', 'Ongkir', 'Kode Unik', 'Total Bayar'];
 // Allowed materials and designs. Keep in sync with `designs` in index.html (format: "<id>. <name>").
 const DESIGNS = {
   Katun:  ['1. Putih', '2. Biru'],
@@ -17,6 +17,12 @@ const PRICES = { Katun: 130000, Jersey: 150000 };
 const ONGKIR_JAWA = 20000;       // flat per order
 const ONGKIR_LUAR_JAWA = 30000;  // flat per order
 const PROVINSI_JAWA = ['DKI Jakarta', 'Jawa Barat', 'Jawa Tengah', 'Daerah Istimewa Yogyakarta', 'Jawa Timur', 'Banten'];
+// "Kode unik": a random discount of 1..KODE_UNIK_MAX rupiah subtracted from each order's total so every
+// unpaid order has its own exact amount, which makes bank transfers easy to match. Total Bayar =
+// Subtotal + Ongkir - Kode Unik. An order counts as unpaid while its Status is UNPAID_STATUS; once you
+// change the Status (e.g. to "Lunas"), that amount can be handed out again.
+const KODE_UNIK_MAX = 999;
+const UNPAID_STATUS = 'Baru';
 const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL', 'XXXXL'];
 
 // --- Order size limits ---
@@ -43,7 +49,7 @@ function setup() {
 }
 
 // Bump this when you change the script, so you can confirm a deployment is live: open the /exec URL.
-const VERSION = '2026-12-28-prices-in-sheet';
+const VERSION = '2026-12-28-kode-unik';
 
 function doGet() {
   const secret = PropertiesService.getScriptProperties().getProperty('TURNSTILE_SECRET');
@@ -137,11 +143,14 @@ function doPost(e) {
     // Shipping and the grand total are order-level, so they go on the first row only
     // (summing the "Total Bayar" column then never counts an order twice).
     const pricing = calcPricing_(items, p.provinsi);
+    pricing.kodeUnik = pickKodeUnik_(sheet, headerRow, pricing.subtotal + pricing.ongkir);
+    pricing.total = pricing.subtotal + pricing.ongkir - pricing.kodeUnik;
     items.forEach((item, i) => {
       const row = Object.assign({}, customer, {
         'Bahan': item.bahan, 'Desain': item.desain, 'Ukuran': item.size, 'Jumlah': item.jumlah,
         'Harga Satuan': PRICES[item.bahan], 'Subtotal': pricing.lines[i],
-        'Ongkir': i === 0 ? pricing.ongkir : '', 'Total Bayar': i === 0 ? pricing.total : ''
+        'Ongkir': i === 0 ? pricing.ongkir : '', 'Kode Unik': i === 0 ? pricing.kodeUnik : '',
+        'Total Bayar': i === 0 ? pricing.total : ''
       });
       sheet.appendRow(headerRow.map(h => (h in row ? row[h] : '')));
     });
@@ -149,7 +158,8 @@ function doPost(e) {
 
     const totalQty = items.reduce((sum, it) => sum + it.jumlah, 0);
     return json_({ result: 'success', orderId: orderId, items: items.length, total: totalQty,
-                   subtotal: pricing.subtotal, ongkir: pricing.ongkir, totalBayar: pricing.total });
+                   subtotal: pricing.subtotal, ongkir: pricing.ongkir, kodeUnik: pricing.kodeUnik,
+                   totalBayar: pricing.total });
   } catch (err) {
     return json_({ result: 'error', error: err.message });
   } finally {
@@ -163,6 +173,32 @@ function calcPricing_(items, provinsi) {
   const subtotal = lines.reduce((sum, v) => sum + v, 0);
   const ongkir = PROVINSI_JAWA.indexOf(String(provinsi || '').trim()) !== -1 ? ONGKIR_JAWA : ONGKIR_LUAR_JAWA;
   return { lines: lines, subtotal: subtotal, ongkir: ongkir, total: subtotal + ongkir };
+}
+
+/**
+ * Picks a random 1..KODE_UNIK_MAX discount so that (base - code) differs from the Total Bayar of every
+ * order that is still unpaid. Called under the script lock, so two orders can't pick the same amount.
+ */
+function pickKodeUnik_(sheet, headerRow, base) {
+  const taken = {};
+  const lastRow = sheet.getLastRow();
+  const totalCol = headerRow.indexOf('Total Bayar') + 1;
+  const statusCol = headerRow.indexOf('Status') + 1;
+  if (lastRow > 1 && totalCol) {
+    const totals = sheet.getRange(2, totalCol, lastRow - 1, 1).getValues();
+    const statuses = statusCol ? sheet.getRange(2, statusCol, lastRow - 1, 1).getValues() : null;
+    totals.forEach((r, i) => {
+      const amount = Number(r[0]);
+      // Without a Status column we can't tell paid from unpaid, so treat every amount as taken.
+      if (amount && (!statuses || String(statuses[i][0]).trim() === UNPAID_STATUS)) taken[amount] = true;
+    });
+  }
+  let code = 1;
+  for (let attempt = 0; attempt < 200; attempt++) {
+    code = 1 + Math.floor(Math.random() * KODE_UNIK_MAX);
+    if (!taken[base - code]) return code;
+  }
+  return code; // practically unreachable: 200 collisions in a row
 }
 
 /** Existing sheets from before prices were added: append the missing money columns to the header row. */

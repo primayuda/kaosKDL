@@ -63,10 +63,29 @@ including shipping. The script recalculates everything itself, so the sheet neve
 | `Harga Satuan` | every row | Price of one shirt (Katun 130.000, Jersey 150.000) |
 | `Subtotal` | every row | `Harga Satuan` x `Jumlah` |
 | `Ongkir` | **first row of the order only** | Flat shipping per order: 20.000 for Jakarta, Jawa Barat/Tengah/Timur, DI Yogyakarta, Banten; 30.000 for everything else |
-| `Total Bayar` | **first row of the order only** | Sum of the order's `Subtotal` plus `Ongkir`, i.e. the amount the customer must transfer |
+| `Kode Unik` | **first row of the order only** | Random discount of Rp 1-999 (see below) |
+| `Total Bayar` | **first row of the order only** | `Subtotal` + `Ongkir` - `Kode Unik`, i.e. the exact amount the customer must transfer |
 
-`Ongkir` and `Total Bayar` are only on the first row so that summing the column never counts shipping twice.
-To match a bank transfer, filter `Total Bayar` for the amount. Existing sheets get the four columns appended
+`Ongkir`, `Kode Unik` and `Total Bayar` are only on the first row so that summing a column never counts them twice.
+To match a bank transfer, filter `Total Bayar` for the amount.
+
+### Kode unik (unique transfer amount)
+
+Every order gets a random discount of Rp 1 to 999, so each unpaid order has its own exact amount. A bank statement
+line of "Rp 169.877" then identifies the order immediately, even when many orders are for the same shirts.
+
+- The code is chosen by the script (under the script lock), never by the browser, and is never equal to the amount of
+  another **unpaid** order. An order is unpaid while its `Status` is `Baru` (`UNPAID_STATUS` in `Code.gs`).
+  **Change the Status when you have received the payment** (for example to `Lunas`), so that amount can be reused.
+- The page can't show the final amount before sending, because the code is picked at that moment. The payment
+  summary says so; the success message then shows the exact amount, with copy buttons.
+- Change the range with `KODE_UNIK_MAX` in `Code.gs`.
+
+### Payment confirmation
+
+After sending, the success message has a green **Konfirmasi pembayaran via WhatsApp** button. It opens a chat with the
+admin (`ADMIN_WA` in `index.html`) pre-filled with the order number, name and exact amount; the customer only attaches
+the screenshot of the transfer. Existing sheets get the four columns appended
 automatically on the next order. To change prices or shipping, edit `PRICES`, `ONGKIR_JAWA`, `ONGKIR_LUAR_JAWA` and
 `PROVINSI_JAWA` in `Code.gs`, and `PRICES`, `ONGKIR_*` and `JAWA` in `index.html`.
 
@@ -82,7 +101,7 @@ The script validates every line against the allowed materials, designs and sizes
 If you add or rename a design, update both `designs` in `index.html` and `DESIGNS` in `Code.gs`.
 
 After changing `Code.gs`, deploy a **new version** and check that the `/exec` URL shows
-`"version":"2026-12-28-prices-in-sheet"`. The page and the script should be deployed together; a page cached from before
+`"version":"2026-12-28-kode-unik"`. The page and the script should be deployed together; a page cached from before
 this change still works because the script accepts the old single-item fields.
 
 ## 2. Connect the form
