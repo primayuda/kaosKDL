@@ -1,12 +1,22 @@
 const SHEET_NAME = 'Orders';
 const HEADERS = ['Timestamp', 'Order ID', 'Nama', 'WhatsApp', 'Email', 'Alamat',
                  'Kota', 'Provinsi', 'Kode Pos',
-                 'Bahan', 'Desain', 'Ukuran', 'Jumlah', 'Catatan', 'Status'];
+                 'Bahan', 'Desain', 'Ukuran', 'Jumlah',
+                 'Harga Satuan', 'Subtotal', 'Ongkir', 'Total Bayar',
+                 'Catatan', 'Status'];
+// Money columns. Added automatically to an existing sheet if missing (appended after the last column).
+const MONEY_HEADERS = ['Harga Satuan', 'Subtotal', 'Ongkir', 'Total Bayar'];
 // Allowed materials and designs. Keep in sync with `designs` in index.html (format: "<id>. <name>").
 const DESIGNS = {
   Katun:  ['1. Putih', '2. Biru'],
   Jersey: ['1. Merah', '2. Biru', '3. Orange', '4. Biru Muda', '5. Hijau']
 };
+// Prices (Rupiah). Keep in sync with PRICES / ONGKIR_* in index.html. The server always recalculates,
+// so the amounts in the sheet never depend on what the browser sends.
+const PRICES = { Katun: 130000, Jersey: 150000 };
+const ONGKIR_JAWA = 20000;       // flat per order
+const ONGKIR_LUAR_JAWA = 30000;  // flat per order
+const PROVINSI_JAWA = ['DKI Jakarta', 'Jawa Barat', 'Jawa Tengah', 'Daerah Istimewa Yogyakarta', 'Jawa Timur', 'Banten'];
 const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL', 'XXXXL'];
 
 // --- Order size limits ---
@@ -22,13 +32,18 @@ const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/sit
 // The Turnstile SECRET key is NOT stored here (this repo is public).
 // Add it in Apps Script: Project Settings > Script Properties > TURNSTILE_SECRET.
 
-/** Run once from the editor to create the Orders sheet with headers. */
+/**
+ * Run from the editor to create the Orders sheet with headers, or to add any missing columns
+ * (the price columns) to an existing sheet. Safe to run repeatedly.
+ */
 function setup() {
-  getSheet_();
+  const sheet = getSheet_();
+  ensureMoneyColumns_(sheet);
+  Logger.log('OK: sheet "' + SHEET_NAME + '" columns: ' + sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].join(', '));
 }
 
 // Bump this when you change the script, so you can confirm a deployment is live: open the /exec URL.
-const VERSION = '2026-12-28-katun-2-designs';
+const VERSION = '2026-12-28-prices-in-sheet';
 
 function doGet() {
   const secret = PropertiesService.getScriptProperties().getProperty('TURNSTILE_SECRET');
@@ -111,28 +126,56 @@ function doPost(e) {
       'Status': 'Baru'
     };
 
+    ensureMoneyColumns_(sheet);
     const headerRow = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), 1)).getValues()[0];
-    const needed = Object.keys(customer).concat(['Bahan', 'Desain', 'Ukuran', 'Jumlah']);
+    const needed = Object.keys(customer).concat(['Bahan', 'Desain', 'Ukuran', 'Jumlah'], MONEY_HEADERS);
     const unknown = needed.filter(h => headerRow.indexOf(h) === -1);
     if (unknown.length) {
       throw new Error('Kolom tidak ditemukan di sheet: ' + unknown.join(', '));
     }
 
-    items.forEach(item => {
+    // Shipping and the grand total are order-level, so they go on the first row only
+    // (summing the "Total Bayar" column then never counts an order twice).
+    const pricing = calcPricing_(items, p.provinsi);
+    items.forEach((item, i) => {
       const row = Object.assign({}, customer, {
-        'Bahan': item.bahan, 'Desain': item.desain, 'Ukuran': item.size, 'Jumlah': item.jumlah
+        'Bahan': item.bahan, 'Desain': item.desain, 'Ukuran': item.size, 'Jumlah': item.jumlah,
+        'Harga Satuan': PRICES[item.bahan], 'Subtotal': pricing.lines[i],
+        'Ongkir': i === 0 ? pricing.ongkir : '', 'Total Bayar': i === 0 ? pricing.total : ''
       });
       sheet.appendRow(headerRow.map(h => (h in row ? row[h] : '')));
     });
     recordOrder_(p, items);
 
     const totalQty = items.reduce((sum, it) => sum + it.jumlah, 0);
-    return json_({ result: 'success', orderId: orderId, items: items.length, total: totalQty });
+    return json_({ result: 'success', orderId: orderId, items: items.length, total: totalQty,
+                   subtotal: pricing.subtotal, ongkir: pricing.ongkir, totalBayar: pricing.total });
   } catch (err) {
     return json_({ result: 'error', error: err.message });
   } finally {
     lock.releaseLock();
   }
+}
+
+/** Server-side price calculation. lines[i] is the subtotal of items[i]. */
+function calcPricing_(items, provinsi) {
+  const lines = items.map(it => PRICES[it.bahan] * it.jumlah);
+  const subtotal = lines.reduce((sum, v) => sum + v, 0);
+  const ongkir = PROVINSI_JAWA.indexOf(String(provinsi || '').trim()) !== -1 ? ONGKIR_JAWA : ONGKIR_LUAR_JAWA;
+  return { lines: lines, subtotal: subtotal, ongkir: ongkir, total: subtotal + ongkir };
+}
+
+/** Existing sheets from before prices were added: append the missing money columns to the header row. */
+function ensureMoneyColumns_(sheet) {
+  const lastCol = Math.max(sheet.getLastColumn(), 1);
+  const header = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  MONEY_HEADERS.forEach(h => {
+    if (header.indexOf(h) !== -1) return;
+    const col = header.length + 1;
+    sheet.getRange(1, col).setValue(h).setFontWeight('bold');
+    sheet.getRange(2, col, Math.max(sheet.getMaxRows() - 1, 1), 1).setNumberFormat('#,##0');
+    header.push(h);
+  });
 }
 
 function validateCustomer_(p) {

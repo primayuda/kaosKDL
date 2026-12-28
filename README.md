@@ -50,8 +50,25 @@ Customers build a basket: pick material, design, size and quantity, then **Tamba
 for other shirts. Adding the same shirt again just increases its quantity.
 
 In the sheet, **each shirt is its own row** and all rows of one order share the same `Order ID`, timestamp and
-customer details. The sheet columns are unchanged, so no sheet edits are needed. To count shirts per design/size,
-filter or pivot on `Bahan`, `Desain`, `Ukuran` and sum `Jumlah`. To see one customer's order, filter by `Order ID`.
+customer details. To count shirts per design/size, filter or pivot on `Bahan`, `Desain`, `Ukuran` and sum `Jumlah`.
+To see one customer's order, filter by `Order ID`.
+
+### Prices and amount due
+
+The page shows a subtotal per shirt, a basket subtotal, and (once the province is chosen) a **Total Pembayaran**
+including shipping. The script recalculates everything itself, so the sheet never trusts amounts from the browser.
+
+| Column | Where | Meaning |
+|---|---|---|
+| `Harga Satuan` | every row | Price of one shirt (Katun 130.000, Jersey 150.000) |
+| `Subtotal` | every row | `Harga Satuan` x `Jumlah` |
+| `Ongkir` | **first row of the order only** | Flat shipping per order: 20.000 for Jakarta, Jawa Barat/Tengah/Timur, DI Yogyakarta, Banten; 30.000 for everything else |
+| `Total Bayar` | **first row of the order only** | Sum of the order's `Subtotal` plus `Ongkir`, i.e. the amount the customer must transfer |
+
+`Ongkir` and `Total Bayar` are only on the first row so that summing the column never counts shipping twice.
+To match a bank transfer, filter `Total Bayar` for the amount. Existing sheets get the four columns appended
+automatically on the next order. To change prices or shipping, edit `PRICES`, `ONGKIR_JAWA`, `ONGKIR_LUAR_JAWA` and
+`PROVINSI_JAWA` in `Code.gs`, and `PRICES`, `ONGKIR_*` and `JAWA` in `index.html`.
 
 Size limits (constants at the top of `Code.gs`; the page has matching `MAX_*` values in `index.html`):
 
@@ -65,7 +82,7 @@ The script validates every line against the allowed materials, designs and sizes
 If you add or rename a design, update both `designs` in `index.html` and `DESIGNS` in `Code.gs`.
 
 After changing `Code.gs`, deploy a **new version** and check that the `/exec` URL shows
-`"version":"2026-12-28-katun-2-designs"`. The page and the script should be deployed together; a page cached from before
+`"version":"2026-12-28-prices-in-sheet"`. The page and the script should be deployed together; a page cached from before
 this change still works because the script accepts the old single-item fields.
 
 ## 2. Connect the form
