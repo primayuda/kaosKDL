@@ -70,6 +70,27 @@ including shipping. The script recalculates everything itself, so the sheet neve
 `Ongkir`, `Kode Unik` and `Total Bayar` are only on the first row so that summing a column never counts them twice.
 To match a bank transfer, filter `Total Bayar` for the amount.
 
+### Batches
+
+Every row has a `Batch` column (on every row of an order, so you can filter or pivot on it). The label comes from
+the date the order was placed (Asia/Jakarta time): orders up to and including **11 January 2027** are `Batch 1`, and
+later orders are `Batch 2` automatically, so nothing depends on remembering to redeploy at midnight.
+
+The first time the script runs after this was added (`setup()` or the next order), existing orders in the sheet are
+labelled from their `Timestamp`. Rows that already have a label are never changed.
+
+To open the next batch, edit `BATCHES` and `BATCH_AFTER_LAST` at the top of `Code.gs`, for example:
+
+```js
+const BATCHES = [
+  { name: 'Batch 1', lastOrderDate: '2027-01-11' },
+  { name: 'Batch 2', lastOrderDate: '2027-02-28' }
+];
+const BATCH_AFTER_LAST = 'Batch 3';
+```
+
+then deploy a **New version**, and update the deadline text in `index.html`.
+
 ### Kode unik (unique transfer amount)
 
 Every order gets a random discount of Rp 1 to 999, so each unpaid order has its own exact amount. A bank statement
@@ -127,7 +148,7 @@ The script validates every line against the allowed materials, designs and sizes
 If you add or rename a design, update both `designs` in `index.html` and `DESIGNS` in `Code.gs`.
 
 After changing `Code.gs`, deploy a **new version** and check that the `/exec` URL shows
-`"version":"2026-12-28-tangan-panjang"`. The page and the script should be deployed together; a page cached from before
+`"version":"2026-12-28-batch"`. The page and the script should be deployed together; a page cached from before
 this change still works because the script accepts the old single-item fields.
 
 ## 2. Connect the form

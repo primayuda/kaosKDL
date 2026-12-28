@@ -1,12 +1,21 @@
 const SHEET_NAME = 'Orders';
-const HEADERS = ['Timestamp', 'Order ID', 'Nama', 'WhatsApp', 'Email', 'Alamat',
+const HEADERS = ['Timestamp', 'Order ID', 'Batch', 'Nama', 'WhatsApp', 'Email', 'Alamat',
                  'Kota', 'Provinsi', 'Kode Pos',
                  'Bahan', 'Desain', 'Ukuran', 'Lengan', 'Jumlah',
                  'Harga Satuan', 'Subtotal', 'Ongkir', 'Kode Unik', 'Total Bayar',
                  'Catatan', 'Status', 'Status Email'];
 // Columns added automatically to an existing sheet if missing (appended after the last column).
 const MONEY_HEADERS = ['Harga Satuan', 'Subtotal', 'Ongkir', 'Kode Unik', 'Total Bayar'];
-const AUTO_HEADERS = ['Lengan'].concat(MONEY_HEADERS, ['Status Email']);
+const AUTO_HEADERS = ['Lengan', 'Batch'].concat(MONEY_HEADERS, ['Status Email']);
+
+// --- Batches ---
+// Every order row gets a "Batch" label from the date the order was placed (Asia/Jakarta). An order belongs
+// to the first batch whose lastOrderDate (inclusive, yyyy-MM-dd) is on or after that date. Orders after the
+// last listed date get BATCH_AFTER_LAST. To open the next batch, add it to the list with its last order
+// date (e.g. { name: 'Batch 2', lastOrderDate: '2027-02-28' }), set BATCH_AFTER_LAST to 'Batch 3', and
+// deploy a New version. Keep the deadline text in index.html in sync.
+const BATCHES = [{ name: 'Batch 1', lastOrderDate: '2027-01-11' }];
+const BATCH_AFTER_LAST = 'Batch 2';
 
 // --- Confirmation email (sent from the Google account that owns this script) ---
 const EMAIL_FROM_NAME = 'Koperasi Delapan Lima (KDL)';
@@ -62,7 +71,7 @@ function setup() {
 }
 
 // Bump this when you change the script, so you can confirm a deployment is live: open the /exec URL.
-const VERSION = '2026-12-28-tangan-panjang';
+const VERSION = '2026-12-28-batch';
 
 function doGet() {
   const secret = PropertiesService.getScriptProperties().getProperty('TURNSTILE_SECRET');
@@ -134,6 +143,7 @@ function doPost(e) {
     const customer = {
       'Timestamp': now,
       'Order ID': orderId,
+      'Batch': batchName_(now),
       'Nama': text_(p.nama),
       'WhatsApp': "'" + String(p.whatsapp).trim(), // keep leading 0 / +62 as text
       'Email': text_(p.email),
@@ -385,7 +395,34 @@ function ensureAutoColumns_(sheet) {
     sheet.getRange(1, col).setValue(h).setFontWeight('bold');
     if (MONEY_HEADERS.indexOf(h) !== -1) sheet.getRange(2, col, Math.max(sheet.getMaxRows() - 1, 1), 1).setNumberFormat('#,##0');
     header.push(h);
+    if (h === 'Batch') backfillBatch_(sheet, header, col);
   });
+}
+
+/** Which batch an order placed at `date` belongs to (see BATCHES). */
+function batchName_(date) {
+  const day = Utilities.formatDate(date, 'Asia/Jakarta', 'yyyy-MM-dd');
+  for (let i = 0; i < BATCHES.length; i++) {
+    if (day <= BATCHES[i].lastOrderDate) return BATCHES[i].name;
+  }
+  return BATCH_AFTER_LAST;
+}
+
+/** When the Batch column is first created, label the orders already in the sheet by their timestamp. */
+function backfillBatch_(sheet, header, col) {
+  const lastRow = sheet.getLastRow();
+  const tsCol = header.indexOf('Timestamp') + 1;
+  const idCol = header.indexOf('Order ID') + 1;
+  if (lastRow < 2 || !tsCol) return;
+  const n = lastRow - 1;
+  const stamps = sheet.getRange(2, tsCol, n, 1).getValues();
+  const ids = idCol ? sheet.getRange(2, idCol, n, 1).getValues() : null;
+  const labels = stamps.map((r, i) => {
+    if (ids && !String(ids[i][0]).trim()) return ['']; // blank row, not an order
+    const d = r[0] instanceof Date ? r[0] : new Date(r[0]);
+    return [isNaN(d.getTime()) ? BATCHES[0].name : batchName_(d)];
+  });
+  sheet.getRange(2, col, n, 1).setValues(labels);
 }
 
 const EMAIL_RE = /^[^\s@<>",;]{1,64}@[^\s@<>",;]+\.[^\s@<>",;]{2,}$/;
