@@ -1,12 +1,12 @@
 const SHEET_NAME = 'Orders';
 const HEADERS = ['Timestamp', 'Order ID', 'Nama', 'WhatsApp', 'Email', 'Alamat',
                  'Kota', 'Provinsi', 'Kode Pos',
-                 'Bahan', 'Desain', 'Ukuran', 'Jumlah',
+                 'Bahan', 'Desain', 'Ukuran', 'Lengan', 'Jumlah',
                  'Harga Satuan', 'Subtotal', 'Ongkir', 'Kode Unik', 'Total Bayar',
                  'Catatan', 'Status', 'Status Email'];
 // Columns added automatically to an existing sheet if missing (appended after the last column).
 const MONEY_HEADERS = ['Harga Satuan', 'Subtotal', 'Ongkir', 'Kode Unik', 'Total Bayar'];
-const AUTO_HEADERS = MONEY_HEADERS.concat(['Status Email']);
+const AUTO_HEADERS = ['Lengan'].concat(MONEY_HEADERS, ['Status Email']);
 
 // --- Confirmation email (sent from the Google account that owns this script) ---
 const EMAIL_FROM_NAME = 'Koperasi Delapan Lima (KDL)';
@@ -24,6 +24,9 @@ const DESIGNS = {
 // Prices (Rupiah). Keep in sync with PRICES / ONGKIR_* in index.html. The server always recalculates,
 // so the amounts in the sheet never depend on what the browser sends.
 const PRICES = { Katun: 130000, Jersey: 150000 };
+// Sleeve option, per shirt. "Pendek" is the standard shirt; "Panjang" (tangan panjang) adds a surcharge.
+// Keep in sync with LENGAN in index.html.
+const LENGAN_SURCHARGE = { 'Pendek': 0, 'Panjang': 10000 };
 const ONGKIR_JAWA = 20000;       // flat per order
 const ONGKIR_LUAR_JAWA = 30000;  // flat per order
 const PROVINSI_JAWA = ['DKI Jakarta', 'Jawa Barat', 'Jawa Tengah', 'Daerah Istimewa Yogyakarta', 'Jawa Timur', 'Banten'];
@@ -36,7 +39,7 @@ const UNPAID_STATUS = 'Baru';
 const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL', 'XXXXL'];
 
 // --- Order size limits ---
-const MAX_ITEMS_PER_ORDER = 20;  // distinct lines (material + design + size) in one order
+const MAX_ITEMS_PER_ORDER = 20;  // distinct lines (material + design + size + sleeve) in one order
 const MAX_QTY_PER_ITEM = 100;
 const MAX_TOTAL_QTY = 300;       // all shirts in one order
 
@@ -59,7 +62,7 @@ function setup() {
 }
 
 // Bump this when you change the script, so you can confirm a deployment is live: open the /exec URL.
-const VERSION = '2026-12-28-confirmation-email';
+const VERSION = '2026-12-28-tangan-panjang';
 
 function doGet() {
   const secret = PropertiesService.getScriptProperties().getProperty('TURNSTILE_SECRET');
@@ -158,8 +161,8 @@ function doPost(e) {
     const firstRow = sheet.getLastRow() + 1;
     items.forEach((item, i) => {
       const row = Object.assign({}, customer, {
-        'Bahan': item.bahan, 'Desain': item.desain, 'Ukuran': item.size, 'Jumlah': item.jumlah,
-        'Harga Satuan': PRICES[item.bahan], 'Subtotal': pricing.lines[i],
+        'Bahan': item.bahan, 'Desain': item.desain, 'Ukuran': item.size, 'Lengan': item.lengan, 'Jumlah': item.jumlah,
+        'Harga Satuan': unitPrice_(item), 'Subtotal': pricing.lines[i],
         'Ongkir': i === 0 ? pricing.ongkir : '', 'Kode Unik': i === 0 ? pricing.kodeUnik : '',
         'Total Bayar': i === 0 ? pricing.total : ''
       });
@@ -184,9 +187,14 @@ function doPost(e) {
   }
 }
 
+/** Price of ONE shirt: material price plus the sleeve surcharge. */
+function unitPrice_(it) {
+  return PRICES[it.bahan] + LENGAN_SURCHARGE[it.lengan];
+}
+
 /** Server-side price calculation. lines[i] is the subtotal of items[i]. */
 function calcPricing_(items, provinsi) {
-  const lines = items.map(it => PRICES[it.bahan] * it.jumlah);
+  const lines = items.map(it => unitPrice_(it) * it.jumlah);
   const subtotal = lines.reduce((sum, v) => sum + v, 0);
   const ongkir = PROVINSI_JAWA.indexOf(String(provinsi || '').trim()) !== -1 ? ONGKIR_JAWA : ONGKIR_LUAR_JAWA;
   return { lines: lines, subtotal: subtotal, ongkir: ongkir, total: subtotal + ongkir };
@@ -223,8 +231,8 @@ function buildConfirmationEmail_(p, orderId, items, pricing) {
   const nama = oneLine_(p.nama);
   const area = PROVINSI_JAWA.indexOf(String(p.provinsi || '').trim()) !== -1 ? 'Pulau Jawa' : 'Luar Jawa';
   const lines = items.map((it, i) => ({
-    label: it.bahan + ' · ' + it.desain + ' · Ukuran ' + it.size,
-    calc: rupiah_(PRICES[it.bahan]) + ' x ' + it.jumlah + ' = ' + rupiah_(pricing.lines[i])
+    label: it.bahan + ' · ' + it.desain + ' · Ukuran ' + it.size + ' · Tangan ' + it.lengan.toLowerCase(),
+    calc: rupiah_(unitPrice_(it)) + ' x ' + it.jumlah + ' = ' + rupiah_(pricing.lines[i])
   }));
   const wa = waLink_(orderId, nama, pricing.total);
   const addr = [String(p.alamat || '').trim(), String(p.kota || '').trim(),
@@ -330,7 +338,7 @@ function sendConfirmationEmail_(p, orderId, items, pricing) {
  */
 function testEmail() {
   const to = Session.getEffectiveUser().getEmail();
-  const items = [{ bahan: 'Jersey', desain: '2. Biru', size: 'L', jumlah: 2 }, { bahan: 'Katun', desain: '1. Putih', size: 'M', jumlah: 1 }];
+  const items = [{ bahan: 'Jersey', desain: '2. Biru', size: 'L', lengan: 'Panjang', jumlah: 2 }, { bahan: 'Katun', desain: '1. Putih', size: 'M', lengan: 'Pendek', jumlah: 1 }];
   const pricing = calcPricing_(items, 'Jawa Barat');
   pricing.kodeUnik = 123;
   pricing.total = pricing.subtotal + pricing.ongkir - pricing.kodeUnik;
@@ -419,19 +427,21 @@ function parseItems_(p) {
     const bahan = String(r.bahan || '');
     const desain = String(r.desain || '');
     const size = String(r.size || '');
+    const lengan = r.lengan === undefined || r.lengan === '' ? 'Pendek' : String(r.lengan); // old pages send no sleeve
     const qty = Number(r.jumlah);
     const label = 'Kaos #' + (i + 1) + ': ';
 
     if (!Object.prototype.hasOwnProperty.call(DESIGNS, bahan)) return { error: label + 'bahan tidak valid.' };
     if (DESIGNS[bahan].indexOf(desain) === -1) return { error: label + 'desain tidak valid.' };
     if (SIZES.indexOf(size) === -1) return { error: label + 'ukuran tidak valid.' };
+    if (!Object.prototype.hasOwnProperty.call(LENGAN_SURCHARGE, lengan)) return { error: label + 'model lengan tidak valid.' };
     if (!Number.isInteger(qty) || qty < 1) return { error: label + 'jumlah tidak valid.' };
 
-    const key = [bahan, desain, size].join('|');
+    const key = [bahan, desain, size, lengan].join('|');
     if (merged[key]) {
       merged[key].jumlah += qty;
     } else {
-      merged[key] = { bahan: bahan, desain: desain, size: size, jumlah: qty };
+      merged[key] = { bahan: bahan, desain: desain, size: size, lengan: lengan, jumlah: qty };
       items.push(merged[key]);
     }
   }
@@ -483,7 +493,7 @@ function hourBucket_() {
 
 // Same phone + same set of items (in any order) = same signature.
 function orderSignature_(p, items) {
-  const lines = items.map(it => [it.bahan, it.desain, it.size, it.jumlah].join(':')).sort();
+  const lines = items.map(it => [it.bahan, it.desain, it.size, it.lengan, it.jumlah].join(':')).sort();
   return hash_(normalizePhone_(p.whatsapp) + '|' + lines.join(','));
 }
 

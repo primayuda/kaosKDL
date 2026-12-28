@@ -60,7 +60,8 @@ including shipping. The script recalculates everything itself, so the sheet neve
 
 | Column | Where | Meaning |
 |---|---|---|
-| `Harga Satuan` | every row | Price of one shirt (Katun 130.000, Jersey 150.000) |
+| `Lengan` | every row | `Pendek` (standard) or `Panjang` (tangan panjang) |
+| `Harga Satuan` | every row | Price of one shirt: Katun 130.000 / Jersey 150.000, **plus 10.000 for tangan panjang** |
 | `Subtotal` | every row | `Harga Satuan` x `Jumlah` |
 | `Ongkir` | **first row of the order only** | Flat shipping per order: 20.000 for Jakarta, Jawa Barat/Tengah/Timur, DI Yogyakarta, Banten; 30.000 for everything else |
 | `Kode Unik` | **first row of the order only** | Random discount of Rp 1-999 (see below) |
@@ -110,6 +111,10 @@ the screenshot of the transfer. Existing sheets get the four columns appended
 automatically on the next order. To change prices or shipping, edit `PRICES`, `ONGKIR_JAWA`, `ONGKIR_LUAR_JAWA` and
 `PROVINSI_JAWA` in `Code.gs`, and `PRICES`, `ONGKIR_*` and `JAWA` in `index.html`.
 
+**Tangan panjang:** each shirt line has a sleeve option (`Pendek` / `Panjang`). `Panjang` adds
+`LENGAN_SURCHARGE.Panjang` (10.000) per shirt, in `Code.gs` and `LENGAN` in `index.html`. The same shirt with
+different sleeves is a separate line. Pages cached from before this change send no sleeve and get the standard price.
+
 Size limits (constants at the top of `Code.gs`; the page has matching `MAX_*` values in `index.html`):
 
 | Setting | Default | Meaning |
@@ -122,7 +127,7 @@ The script validates every line against the allowed materials, designs and sizes
 If you add or rename a design, update both `designs` in `index.html` and `DESIGNS` in `Code.gs`.
 
 After changing `Code.gs`, deploy a **new version** and check that the `/exec` URL shows
-`"version":"2026-12-28-confirmation-email"`. The page and the script should be deployed together; a page cached from before
+`"version":"2026-12-28-tangan-panjang"`. The page and the script should be deployed together; a page cached from before
 this change still works because the script accepts the old single-item fields.
 
 ## 2. Connect the form
