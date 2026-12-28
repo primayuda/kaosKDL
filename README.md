@@ -91,6 +91,28 @@ const BATCH_AFTER_LAST = 'Batch 3';
 
 then deploy a **New version**, and update the deadline text in `index.html`.
 
+### Rekap tab (how many of each option and size)
+
+Run **`setupRekap`** once from the Apps Script editor (select it > **Run**) to create a second tab named `Rekap`:
+one row for every option (material, design, sleeve) and one column per size (XS to XXXXL), with row and column
+totals and a small summary per material and per sleeve. Options nobody ordered show as `-`, which is handy for
+the production order.
+
+- Pick the **Batch** in cell `B2` (`Semua`, `Batch 1`, `Batch 2`). The tab is made of live formulas, so it updates
+  by itself when orders arrive; nothing runs per order.
+- The **Cek** line compares the table total with the total `Jumlah` in `Orders`. A tick means they match. A warning
+  means `Orders` has an option that is not in the table (for example a design added later): run `setupRekap` again.
+- `setupRekap` rebuilds the tab from scratch every time, so don't type in it. Run it again after adding a design
+  in `DESIGNS` or a batch in `BATCHES`. It also fills `Lengan` with `Pendek` on orders placed before the sleeve
+  option existed.
+- Test orders count until you delete their rows from `Orders`.
+
+### Status follows the order
+
+`Status` is on every row of an order. When you change it on **any** row in the `Orders` tab (also with a paste or
+fill-down), the other rows of the same order get the same value automatically (`onEdit` in `Code.gs`, no setup
+needed). It only reacts to edits made by hand in the sheet. A cleared Status is copied too.
+
 ### Kode unik (unique transfer amount)
 
 Every order gets a random discount of Rp 1 to 999, so each unpaid order has its own exact amount. A bank statement

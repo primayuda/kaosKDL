@@ -582,6 +582,186 @@ function getSheet_() {
   return sheet;
 }
 
+// ---------- Rekap sheet (summary of orders) ----------
+
+const REKAP_SHEET_NAME = 'Rekap';
+const REKAP_ALL = 'Semua';
+
+function colLetter_(n) {
+  let s = '';
+  while (n > 0) {
+    const m = (n - 1) % 26;
+    s = String.fromCharCode(65 + m) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s;
+}
+
+/** Orders from before the sleeve option existed were all short sleeve: fill the blank Lengan cells. */
+function backfillLengan_(sheet) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return;
+  const header = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  const lc = header.indexOf('Lengan') + 1;
+  const ic = header.indexOf('Order ID') + 1;
+  if (!lc || !ic) return;
+  const n = lastRow - 1;
+  const ids = sheet.getRange(2, ic, n, 1).getValues();
+  const vals = sheet.getRange(2, lc, n, 1).getValues();
+  let changed = false;
+  vals.forEach((v, i) => {
+    if (String(ids[i][0]).trim() && !String(v[0]).trim()) { v[0] = 'Pendek'; changed = true; }
+  });
+  if (changed) sheet.getRange(2, lc, n, 1).setValues(vals);
+}
+
+/**
+ * Creates (or rebuilds) the "Rekap" tab: how many shirts were ordered for every option (material, design,
+ * sleeve) and size, with a Batch filter. Everything is live SUMIFS formulas over the Orders sheet, so it
+ * updates by itself. Run it from the Apps Script editor; run it again after adding a design or a batch.
+ * Don't type in the Rekap tab: it is rebuilt from scratch each time.
+ */
+function setupRekap() {
+  const orders = getSheet_();
+  ensureAutoColumns_(orders);
+  backfillLengan_(orders);
+
+  const header = orders.getRange(1, 1, 1, orders.getLastColumn()).getValues()[0];
+  const rng = {};
+  ['Batch', 'Bahan', 'Desain', 'Ukuran', 'Lengan', 'Jumlah'].forEach(h => {
+    const i = header.indexOf(h);
+    if (i < 0) throw new Error('Kolom "' + h + '" tidak ditemukan di sheet ' + SHEET_NAME);
+    const c = colLetter_(i + 1);
+    rng[h] = "'" + SHEET_NAME + "'!$" + c + ':$' + c;
+  });
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(REKAP_SHEET_NAME);
+  if (!sheet) sheet = ss.insertSheet(REKAP_SHEET_NAME);
+  sheet.clear();
+  sheet.getRange(1, 1, sheet.getMaxRows(), sheet.getMaxColumns()).clearDataValidations();
+
+  // Every possible option, in a fixed order: material > design > sleeve.
+  const options = [];
+  Object.keys(DESIGNS).forEach(b => DESIGNS[b].forEach(d => Object.keys(LENGAN_SURCHARGE).forEach(l => options.push([b, d, l]))));
+
+  const HEAD_ROW = 5;
+  const first = HEAD_ROW + 1;
+  const last = HEAD_ROW + options.length;
+  const totalRow = last + 1;
+  const sizeCol = k => 4 + k;                  // XS = column D
+  const totalCol = 4 + SIZES.length;           // "Total" column
+  const lastSizeL = colLetter_(sizeCol(SIZES.length - 1));
+  const totalL = colLetter_(totalCol);
+
+  // Filter + check
+  const batchList = [REKAP_ALL];
+  BATCHES.map(b => b.name).concat([BATCH_AFTER_LAST]).forEach(n => { if (batchList.indexOf(n) === -1) batchList.push(n); });
+  sheet.getRange('A1').setValue('Rekap Pesanan Kaos Jalanjalan 8i5a!').setFontWeight('bold').setFontSize(14);
+  sheet.getRange('A2').setValue('Batch').setFontWeight('bold');
+  sheet.getRange('B2').setValue(REKAP_ALL).setBackground('#fef3c7').setFontWeight('bold')
+    .setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(batchList, true).setAllowInvalid(false).build());
+  sheet.getRange('C2').setValue('<- pilih batch');
+  sheet.getRange('A3').setValue('Cek').setFontWeight('bold');
+  sheet.getRange('B3').setFormula('=IF($B$2="' + REKAP_ALL + '",SUM(' + rng['Jumlah'] + '),SUMIFS(' + rng['Jumlah'] + ',' + rng['Batch'] + ',$B$2))');
+  sheet.getRange('C3').setFormula('=IF(' + totalL + totalRow + '=B3,"✓ total sama dengan sheet ' + SHEET_NAME + ' (" & B3 & " kaos)",' +
+    '"⚠ selisih " & (B3-' + totalL + totalRow + ') & " kaos: ada desain/ukuran yang belum ada di tabel. Jalankan setupRekap lagi.")');
+
+  // Table
+  sheet.getRange(HEAD_ROW, 1, 1, totalCol).setValues([['Bahan', 'Desain', 'Lengan'].concat(SIZES, ['Total'])])
+    .setBackground('#5b21b6').setFontColor('#ffffff').setFontWeight('bold').setHorizontalAlignment('center');
+  sheet.getRange(first, 1, options.length, 3).setValues(options);
+  const formulas = options.map((o, i) => {
+    const r = first + i;
+    const row = SIZES.map((s, k) => {
+      const c = colLetter_(sizeCol(k));
+      const common = rng['Jumlah'] + ',' + rng['Bahan'] + ',$A' + r + ',' + rng['Desain'] + ',$B' + r + ',' +
+                     rng['Lengan'] + ',$C' + r + ',' + rng['Ukuran'] + ',' + c + '$' + HEAD_ROW;
+      return '=IF($B$2="' + REKAP_ALL + '",SUMIFS(' + common + '),SUMIFS(' + common + ',' + rng['Batch'] + ',$B$2))';
+    });
+    row.push('=SUM(D' + r + ':' + lastSizeL + r + ')');
+    return row;
+  });
+  sheet.getRange(first, 4, options.length, SIZES.length + 1).setFormulas(formulas);
+
+  // Totals row
+  const totals = [];
+  for (let c = 4; c <= totalCol; c++) {
+    const L = colLetter_(c);
+    totals.push('=SUM(' + L + first + ':' + L + last + ')');
+  }
+  sheet.getRange(totalRow, 1).setValue('Total');
+  sheet.getRange(totalRow, 4, 1, totals.length).setFormulas([totals]);
+  sheet.getRange(totalRow, 1, 1, totalCol).setFontWeight('bold').setBackground('#ede9fe');
+
+  // Small summaries, read from the table so they follow the same filter
+  let r = totalRow + 2;
+  sheet.getRange(r, 1).setValue('Ringkasan').setFontWeight('bold');
+  const summary = [];
+  Object.keys(DESIGNS).forEach(b => summary.push([b, '=SUMIF($A$' + first + ':$A$' + last + ',"' + b + '",$' + totalL + '$' + first + ':$' + totalL + '$' + last + ')']));
+  Object.keys(LENGAN_SURCHARGE).forEach(l => summary.push(['Tangan ' + l.toLowerCase(), '=SUMIF($C$' + first + ':$C$' + last + ',"' + l + '",$' + totalL + '$' + first + ':$' + totalL + '$' + last + ')']));
+  summary.push(['Total kaos', '=' + totalL + totalRow]);
+  sheet.getRange(r + 1, 1, summary.length, 1).setValues(summary.map(s => [s[0]]));
+  sheet.getRange(r + 1, 4, summary.length, 1).setFormulas(summary.map(s => [s[1]]));
+  sheet.getRange(r + summary.length, 1, 1, 4).setFontWeight('bold');
+
+  // Looks
+  sheet.getRange(first, 4, options.length + 1, SIZES.length + 1).setNumberFormat('0;-0;"-"').setHorizontalAlignment('center');
+  sheet.getRange(r + 1, 4, summary.length, 1).setNumberFormat('0;-0;"-"').setHorizontalAlignment('center');
+  sheet.getRange(first, totalCol, options.length, 1).setFontWeight('bold');
+  sheet.setFrozenRows(HEAD_ROW);
+  sheet.setColumnWidth(1, 120);
+  sheet.setColumnWidth(2, 110);
+  sheet.setColumnWidth(3, 110);
+  Logger.log('OK: tab "' + REKAP_SHEET_NAME + '" rebuilt: ' + options.length + ' options x ' + SIZES.length + ' sizes.');
+}
+
+/**
+ * Simple trigger (runs automatically when someone edits the sheet). When the Status of an order row is
+ * changed in the Orders sheet, the other rows of the same order get the same Status, so it is enough to
+ * edit one row. Never blocks the edit if something goes wrong.
+ */
+function onEdit(e) {
+  let lock = null;
+  try {
+    const range = e && e.range;
+    if (!range) return;
+    const sheet = range.getSheet();
+    if (sheet.getName() !== SHEET_NAME) return;
+    const header = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+    const statusCol = header.indexOf('Status') + 1;
+    const idCol = header.indexOf('Order ID') + 1;
+    if (!statusCol || !idCol) return;
+    if (range.getColumn() > statusCol || range.getLastColumn() < statusCol) return; // edit doesn't include Status
+    const firstEdited = Math.max(range.getRow(), 2);
+    const lastEdited = range.getLastRow();
+    const lastRow = sheet.getLastRow();
+    if (lastEdited < firstEdited || lastRow < 2) return;
+
+    lock = LockService.getScriptLock();
+    if (!lock.tryLock(5000)) return;
+
+    const n = lastRow - 1;
+    const ids = sheet.getRange(2, idCol, n, 1).getValues();
+    const statuses = sheet.getRange(2, statusCol, n, 1).getValues();
+    const wanted = {}; // order id -> status typed in the edited row(s)
+    for (let row = firstEdited; row <= Math.min(lastEdited, lastRow); row++) {
+      const id = String(ids[row - 2][0]).trim();
+      if (id) wanted[id] = statuses[row - 2][0];
+    }
+    let changed = false;
+    statuses.forEach((s, i) => {
+      const id = String(ids[i][0]).trim();
+      if (id && Object.prototype.hasOwnProperty.call(wanted, id) && s[0] !== wanted[id]) { s[0] = wanted[id]; changed = true; }
+    });
+    if (changed) sheet.getRange(2, statusCol, n, 1).setValues(statuses);
+  } catch (err) {
+    // never get in the way of a manual edit
+  } finally {
+    if (lock) { try { lock.releaseLock(); } catch (err2) { /* ignore */ } }
+  }
+}
+
 function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
