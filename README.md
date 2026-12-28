@@ -65,7 +65,7 @@ The script validates every line against the allowed materials, designs and sizes
 If you add or rename a design, update both `designs` in `index.html` and `DESIGNS` in `Code.gs`.
 
 After changing `Code.gs`, deploy a **new version** and check that the `/exec` URL shows
-`"version":"2026-12-27-multi-item"`. The page and the script should be deployed together; a page cached from before
+`"version":"2026-12-28-katun-2-designs"`. The page and the script should be deployed together; a page cached from before
 this change still works because the script accepts the old single-item fields.
 
 ## 2. Connect the form

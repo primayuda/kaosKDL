@@ -4,7 +4,7 @@ const HEADERS = ['Timestamp', 'Order ID', 'Nama', 'WhatsApp', 'Email', 'Alamat',
                  'Bahan', 'Desain', 'Ukuran', 'Jumlah', 'Catatan', 'Status'];
 // Allowed materials and designs. Keep in sync with `designs` in index.html (format: "<id>. <name>").
 const DESIGNS = {
-  Katun:  ['1. Hijau', '2. Biru', '3. Orange', '4. Biru Muda', '5. Merah'],
+  Katun:  ['1. Putih', '2. Biru'],
   Jersey: ['1. Merah', '2. Biru', '3. Orange', '4. Biru Muda', '5. Hijau']
 };
 const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL', 'XXXXL'];
@@ -28,7 +28,7 @@ function setup() {
 }
 
 // Bump this when you change the script, so you can confirm a deployment is live: open the /exec URL.
-const VERSION = '2026-12-27-multi-item';
+const VERSION = '2026-12-28-katun-2-designs';
 
 function doGet() {
   const secret = PropertiesService.getScriptProperties().getProperty('TURNSTILE_SECRET');
