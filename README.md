@@ -81,6 +81,27 @@ line of "Rp 169.877" then identifies the order immediately, even when many order
   summary says so; the success message then shows the exact amount, with copy buttons.
 - Change the range with `KODE_UNIK_MAX` in `Code.gs`.
 
+### Confirmation email
+
+When the customer fills in the optional **Email** field, the script emails them the order summary: every shirt with
+its price, subtotal, shipping, kode unik, the **exact amount to transfer**, the bank account, the delivery address, and
+the same WhatsApp confirmation link as the button on the page. The result is written to the `Status Email` column of
+the first row of the order: `Terkirim`, `Tidak ada email`, `Gagal: ...`, or `Dilewati: ...`. A failed email never
+fails the order.
+
+- It is sent **from the Google account that owns the script**, with the display name `EMAIL_FROM_NAME`. Customers can
+  see that address and may reply to it, so use an account you are happy to expose; the email tells them to use
+  WhatsApp for questions.
+- **One-time permission:** open the script in the Apps Script editor, select `testEmail` and click **Run**. Accept the
+  "send email" permission prompt. A sample confirmation is sent to the owner account; the Execution log shows the
+  remaining daily quota. Then deploy a **New version**.
+- Limits: Gmail accounts can send about 100 emails a day (Google Workspace about 1,500). When the quota is used up,
+  orders are still saved and `Status Email` says why. Each address can receive at most
+  `MAX_EMAILS_PER_ADDRESS_PER_DAY` (3) confirmations a day, so the form can't be used to flood someone's inbox.
+- The address is validated by the script, and every customer-supplied value is HTML-escaped in the email.
+- Bank details, admin WhatsApp and wording live at the top of `Code.gs` (`BANK_*`, `ADMIN_WA`, `EMAIL_FROM_NAME`).
+  Keep `ADMIN_WA` in sync with `ADMIN_WA` in `index.html`.
+
 ### Payment confirmation
 
 After sending, the success message has a green **Konfirmasi pembayaran via WhatsApp** button. It opens a chat with the
@@ -101,7 +122,7 @@ The script validates every line against the allowed materials, designs and sizes
 If you add or rename a design, update both `designs` in `index.html` and `DESIGNS` in `Code.gs`.
 
 After changing `Code.gs`, deploy a **new version** and check that the `/exec` URL shows
-`"version":"2026-12-28-kode-unik"`. The page and the script should be deployed together; a page cached from before
+`"version":"2026-12-28-confirmation-email"`. The page and the script should be deployed together; a page cached from before
 this change still works because the script accepts the old single-item fields.
 
 ## 2. Connect the form

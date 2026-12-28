@@ -3,9 +3,19 @@ const HEADERS = ['Timestamp', 'Order ID', 'Nama', 'WhatsApp', 'Email', 'Alamat',
                  'Kota', 'Provinsi', 'Kode Pos',
                  'Bahan', 'Desain', 'Ukuran', 'Jumlah',
                  'Harga Satuan', 'Subtotal', 'Ongkir', 'Kode Unik', 'Total Bayar',
-                 'Catatan', 'Status'];
-// Money columns. Added automatically to an existing sheet if missing (appended after the last column).
+                 'Catatan', 'Status', 'Status Email'];
+// Columns added automatically to an existing sheet if missing (appended after the last column).
 const MONEY_HEADERS = ['Harga Satuan', 'Subtotal', 'Ongkir', 'Kode Unik', 'Total Bayar'];
+const AUTO_HEADERS = MONEY_HEADERS.concat(['Status Email']);
+
+// --- Confirmation email (sent from the Google account that owns this script) ---
+const EMAIL_FROM_NAME = 'Koperasi Delapan Lima (KDL)';
+const MAX_EMAILS_PER_ADDRESS_PER_DAY = 3; // stops the form being used to flood someone else's inbox
+const ADMIN_WA = '6281282195191';         // keep in sync with ADMIN_WA in index.html
+const ADMIN_WA_DISPLAY = '0812-8219-5191';
+const BANK_NAME = 'Bank Syariah Indonesia (BSI)';
+const BANK_ACCOUNT = '7068110127';
+const BANK_HOLDER = 'Koperasi Jasa Delapan Lima';
 // Allowed materials and designs. Keep in sync with `designs` in index.html (format: "<id>. <name>").
 const DESIGNS = {
   Katun:  ['1. Putih', '2. Biru'],
@@ -44,12 +54,12 @@ const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/sit
  */
 function setup() {
   const sheet = getSheet_();
-  ensureMoneyColumns_(sheet);
+  ensureAutoColumns_(sheet);
   Logger.log('OK: sheet "' + SHEET_NAME + '" columns: ' + sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].join(', '));
 }
 
 // Bump this when you change the script, so you can confirm a deployment is live: open the /exec URL.
-const VERSION = '2026-12-28-kode-unik';
+const VERSION = '2026-12-28-confirmation-email';
 
 function doGet() {
   const secret = PropertiesService.getScriptProperties().getProperty('TURNSTILE_SECRET');
@@ -132,9 +142,9 @@ function doPost(e) {
       'Status': 'Baru'
     };
 
-    ensureMoneyColumns_(sheet);
+    ensureAutoColumns_(sheet);
     const headerRow = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), 1)).getValues()[0];
-    const needed = Object.keys(customer).concat(['Bahan', 'Desain', 'Ukuran', 'Jumlah'], MONEY_HEADERS);
+    const needed = Object.keys(customer).concat(['Bahan', 'Desain', 'Ukuran', 'Jumlah'], AUTO_HEADERS);
     const unknown = needed.filter(h => headerRow.indexOf(h) === -1);
     if (unknown.length) {
       throw new Error('Kolom tidak ditemukan di sheet: ' + unknown.join(', '));
@@ -145,6 +155,7 @@ function doPost(e) {
     const pricing = calcPricing_(items, p.provinsi);
     pricing.kodeUnik = pickKodeUnik_(sheet, headerRow, pricing.subtotal + pricing.ongkir);
     pricing.total = pricing.subtotal + pricing.ongkir - pricing.kodeUnik;
+    const firstRow = sheet.getLastRow() + 1;
     items.forEach((item, i) => {
       const row = Object.assign({}, customer, {
         'Bahan': item.bahan, 'Desain': item.desain, 'Ukuran': item.size, 'Jumlah': item.jumlah,
@@ -156,10 +167,16 @@ function doPost(e) {
     });
     recordOrder_(p, items);
 
+    // Confirmation email (only if the customer filled in an email). Never fails the order.
+    const emailStatus = sendConfirmationEmail_(p, orderId, items, pricing);
+    try {
+      sheet.getRange(firstRow, headerRow.indexOf('Status Email') + 1).setValue(emailStatus);
+    } catch (err) { /* the order itself is already saved */ }
+
     const totalQty = items.reduce((sum, it) => sum + it.jumlah, 0);
     return json_({ result: 'success', orderId: orderId, items: items.length, total: totalQty,
                    subtotal: pricing.subtotal, ongkir: pricing.ongkir, kodeUnik: pricing.kodeUnik,
-                   totalBayar: pricing.total });
+                   totalBayar: pricing.total, emailSent: emailStatus === 'Terkirim' });
   } catch (err) {
     return json_({ result: 'error', error: err.message });
   } finally {
@@ -173,6 +190,155 @@ function calcPricing_(items, provinsi) {
   const subtotal = lines.reduce((sum, v) => sum + v, 0);
   const ongkir = PROVINSI_JAWA.indexOf(String(provinsi || '').trim()) !== -1 ? ONGKIR_JAWA : ONGKIR_LUAR_JAWA;
   return { lines: lines, subtotal: subtotal, ongkir: ongkir, total: subtotal + ongkir };
+}
+
+// ---------- Confirmation email ----------
+
+function rupiah_(n) {
+  return 'Rp ' + String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
+function esc_(v) {
+  return String(v === undefined || v === null ? '' : v)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// One line, no control characters (used for the subject and the WhatsApp text).
+function oneLine_(v) {
+  return String(v || '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 100);
+}
+
+function waLink_(orderId, nama, total) {
+  const msg = ['Halo admin KDL, saya sudah transfer untuk pesanan kaos Jalanjalan 8i5a!',
+               'No. Order: ' + orderId,
+               'Nama: ' + oneLine_(nama),
+               'Jumlah transfer: ' + rupiah_(total),
+               'Bukti transfer terlampir.'].join('\n');
+  return 'https://wa.me/' + ADMIN_WA + '?text=' + encodeURIComponent(msg);
+}
+
+/** Builds { subject, text, html } for an order. All customer-supplied values are escaped in the HTML. */
+function buildConfirmationEmail_(p, orderId, items, pricing) {
+  const nama = oneLine_(p.nama);
+  const area = PROVINSI_JAWA.indexOf(String(p.provinsi || '').trim()) !== -1 ? 'Pulau Jawa' : 'Luar Jawa';
+  const lines = items.map((it, i) => ({
+    label: it.bahan + ' · ' + it.desain + ' · Ukuran ' + it.size,
+    calc: rupiah_(PRICES[it.bahan]) + ' x ' + it.jumlah + ' = ' + rupiah_(pricing.lines[i])
+  }));
+  const wa = waLink_(orderId, nama, pricing.total);
+  const addr = [String(p.alamat || '').trim(), String(p.kota || '').trim(),
+                String(p.provinsi || '').trim() + ' ' + String(p.kodepos || '').trim()];
+  const subject = 'Pesanan kaos Jalanjalan 8i5a! - ' + orderId;
+
+  const text = [
+    'Halo ' + nama + ',',
+    '',
+    'Terima kasih! Pesanan kaos Jalanjalan 8i5a! Anda sudah kami terima.',
+    'Nomor order: ' + orderId,
+    '',
+    'PESANAN'
+  ].concat(
+    lines.map(l => '- ' + l.label + ': ' + l.calc),
+    [
+      '',
+      'RINCIAN PEMBAYARAN',
+      'Subtotal: ' + rupiah_(pricing.subtotal),
+      'Ongkos kirim (' + area + '): ' + rupiah_(pricing.ongkir),
+      'Kode unik: -' + rupiah_(pricing.kodeUnik),
+      'TOTAL YANG HARUS DITRANSFER: ' + rupiah_(pricing.total),
+      '(Mohon transfer tepat sesuai jumlah ini agar pembayaran Anda mudah kami kenali.)',
+      '',
+      'TRANSFER KE',
+      BANK_NAME,
+      'No. Rekening: ' + BANK_ACCOUNT,
+      'a.n. ' + BANK_HOLDER,
+      '',
+      'Setelah transfer, konfirmasi lewat WhatsApp admin dan lampirkan bukti transfer:',
+      wa,
+      '',
+      'ALAMAT PENGIRIMAN',
+      nama
+    ],
+    addr,
+    [
+      'WhatsApp: ' + String(p.whatsapp || '').trim(),
+      '',
+      'Pertanyaan? Hubungi admin KDL Sophy ' + ADMIN_WA_DISPLAY + ' (WhatsApp).',
+      'Jika Anda tidak merasa memesan, abaikan email ini.',
+      '',
+      'Koperasi Delapan Lima'
+    ]
+  ).join('\n');
+
+  const rowsHtml = lines.map(l =>
+    '<tr><td style="padding:4px 12px 4px 0">' + esc_(l.label) + '</td><td style="padding:4px 0;text-align:right">' + esc_(l.calc) + '</td></tr>').join('');
+  const html =
+    '<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;color:#1f2937;max-width:560px">' +
+    '<p>Halo <strong>' + esc_(nama) + '</strong>,</p>' +
+    '<p>Terima kasih! Pesanan kaos <strong>Jalanjalan 8i5a!</strong> Anda sudah kami terima.<br>' +
+    'Nomor order: <strong>' + esc_(orderId) + '</strong></p>' +
+    '<h3 style="color:#5b21b6;margin:18px 0 6px">Pesanan</h3>' +
+    '<table style="border-collapse:collapse;width:100%">' + rowsHtml + '</table>' +
+    '<h3 style="color:#5b21b6;margin:18px 0 6px">Rincian pembayaran</h3>' +
+    '<table style="border-collapse:collapse;width:100%">' +
+    '<tr><td style="padding:4px 0">Subtotal</td><td style="text-align:right">' + esc_(rupiah_(pricing.subtotal)) + '</td></tr>' +
+    '<tr><td style="padding:4px 0">Ongkos kirim (' + esc_(area) + ')</td><td style="text-align:right">' + esc_(rupiah_(pricing.ongkir)) + '</td></tr>' +
+    '<tr><td style="padding:4px 0">Kode unik</td><td style="text-align:right">-' + esc_(rupiah_(pricing.kodeUnik)) + '</td></tr>' +
+    '<tr><td style="padding:8px 0;border-top:2px solid #5b21b6;font-weight:bold">Total yang harus ditransfer</td>' +
+    '<td style="padding:8px 0;border-top:2px solid #5b21b6;text-align:right;font-weight:bold;font-size:18px;color:#4c1d95">' + esc_(rupiah_(pricing.total)) + '</td></tr></table>' +
+    '<p style="font-size:13px;color:#6b7280">Mohon transfer tepat sesuai jumlah ini agar pembayaran Anda mudah kami kenali.</p>' +
+    '<div style="background:#f5f3ff;border-radius:8px;padding:12px 14px;margin:14px 0">' +
+    '<strong>Transfer ke</strong><br>' + esc_(BANK_NAME) + '<br>No. Rekening: <strong style="font-size:17px">' + esc_(BANK_ACCOUNT) + '</strong><br>a.n. ' + esc_(BANK_HOLDER) + '</div>' +
+    '<p><a href="' + esc_(wa) + '" style="display:inline-block;background:#16a34a;color:#fff;text-decoration:none;font-weight:bold;padding:12px 18px;border-radius:8px">Konfirmasi pembayaran via WhatsApp</a><br>' +
+    '<span style="font-size:13px;color:#6b7280">Setelah transfer, klik tombol di atas dan lampirkan bukti transfer.</span></p>' +
+    '<h3 style="color:#5b21b6;margin:18px 0 6px">Alamat pengiriman</h3>' +
+    '<p style="margin:0">' + esc_(nama) + '<br>' + addr.map(esc_).join('<br>') + '<br>WhatsApp: ' + esc_(String(p.whatsapp || '').trim()) + '</p>' +
+    '<p style="margin-top:18px">Pertanyaan? Hubungi admin KDL Sophy ' + esc_(ADMIN_WA_DISPLAY) + ' (WhatsApp).<br>' +
+    '<span style="font-size:13px;color:#6b7280">Jika Anda tidak merasa memesan, abaikan email ini.</span></p>' +
+    '<p>Koperasi Delapan Lima</p></div>';
+
+  return { subject: subject, text: text, html: html };
+}
+
+/**
+ * Sends the confirmation email when the customer gave an address.
+ * Returns a status string for the "Status Email" column; never throws.
+ */
+function sendConfirmationEmail_(p, orderId, items, pricing) {
+  const to = String(p.email || '').trim();
+  if (!to) return 'Tidak ada email';
+  try {
+    const cache = CacheService.getScriptCache();
+    const key = 'em:' + hash_(to.toLowerCase()) + ':' + Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyyMMdd');
+    if (Number(cache.get(key) || 0) >= MAX_EMAILS_PER_ADDRESS_PER_DAY) return 'Dilewati: batas email per hari untuk alamat ini';
+    if (MailApp.getRemainingDailyQuota() < 1) return 'Dilewati: kuota email harian habis';
+
+    const mail = buildConfirmationEmail_(p, orderId, items, pricing);
+    cache.put(key, String(Number(cache.get(key) || 0) + 1), 86400);
+    MailApp.sendEmail({ to: to, subject: mail.subject, body: mail.text, htmlBody: mail.html, name: EMAIL_FROM_NAME });
+    return 'Terkirim';
+  } catch (err) {
+    return 'Gagal: ' + String((err && err.message) || err).slice(0, 120);
+  }
+}
+
+/**
+ * Run once from the Apps Script editor (select testEmail > Run). It asks for the permission to send
+ * email, then sends a sample confirmation to the account that owns this script. Read the result in
+ * the Execution log. After granting the permission, deploy a New version.
+ */
+function testEmail() {
+  const to = Session.getEffectiveUser().getEmail();
+  const items = [{ bahan: 'Jersey', desain: '2. Biru', size: 'L', jumlah: 2 }, { bahan: 'Katun', desain: '1. Putih', size: 'M', jumlah: 1 }];
+  const pricing = calcPricing_(items, 'Jawa Barat');
+  pricing.kodeUnik = 123;
+  pricing.total = pricing.subtotal + pricing.ongkir - pricing.kodeUnik;
+  const mail = buildConfirmationEmail_(
+    { nama: 'Contoh Pemesan', whatsapp: '081234567890', alamat: 'Jl. Contoh No. 1', kota: 'Kota Bandung', provinsi: 'Jawa Barat', kodepos: '40115' },
+    'ORD-TEST-000', items, pricing);
+  MailApp.sendEmail({ to: to, subject: '[TES] ' + mail.subject, body: mail.text, htmlBody: mail.html, name: EMAIL_FROM_NAME });
+  Logger.log('OK: sample confirmation sent to ' + to + '. Remaining daily email quota: ' + MailApp.getRemainingDailyQuota());
 }
 
 /**
@@ -201,22 +367,25 @@ function pickKodeUnik_(sheet, headerRow, base) {
   return code; // practically unreachable: 200 collisions in a row
 }
 
-/** Existing sheets from before prices were added: append the missing money columns to the header row. */
-function ensureMoneyColumns_(sheet) {
+/** Existing sheets from before these columns existed: append the missing ones to the header row. */
+function ensureAutoColumns_(sheet) {
   const lastCol = Math.max(sheet.getLastColumn(), 1);
   const header = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
-  MONEY_HEADERS.forEach(h => {
+  AUTO_HEADERS.forEach(h => {
     if (header.indexOf(h) !== -1) return;
     const col = header.length + 1;
     sheet.getRange(1, col).setValue(h).setFontWeight('bold');
-    sheet.getRange(2, col, Math.max(sheet.getMaxRows() - 1, 1), 1).setNumberFormat('#,##0');
+    if (MONEY_HEADERS.indexOf(h) !== -1) sheet.getRange(2, col, Math.max(sheet.getMaxRows() - 1, 1), 1).setNumberFormat('#,##0');
     header.push(h);
   });
 }
 
+const EMAIL_RE = /^[^\s@<>",;]{1,64}@[^\s@<>",;]+\.[^\s@<>",;]{2,}$/;
+
 function validateCustomer_(p) {
   if (!p.nama || !String(p.nama).trim()) return 'Nama wajib diisi.';
   if (!/^(\+62|62|0)8[0-9]{7,12}$/.test(String(p.whatsapp || '').trim())) return 'No. WhatsApp tidak valid.';
+  if (p.email && !EMAIL_RE.test(String(p.email).trim())) return 'Format email tidak valid.';
   if (!p.alamat || !String(p.alamat).trim()) return 'Alamat (jalan) wajib diisi.';
   if (!p.kota || !String(p.kota).trim()) return 'Kota / Kabupaten wajib diisi.';
   if (!p.provinsi || !String(p.provinsi).trim()) return 'Provinsi wajib dipilih.';
