@@ -105,6 +105,9 @@ the production order.
 - `setupRekap` rebuilds the tab from scratch every time, so don't type in it. Run it again after adding a design
   in `DESIGNS` or a batch in `BATCHES`. It also fills `Lengan` with `Pendek` on orders placed before the sleeve
   option existed.
+- Under the summary, **Pembayaran ke Ori** shows what to pay the shirt maker: shirts per material and sleeve times her
+  price, plus the shipping costs of all orders (the same Batch filter applies). Her prices are in `MAKER_PRICES` in
+  `Code.gs`; change them there and run `setupRekap` again.
 - Test orders count until you delete their rows from `Orders`.
 
 ### Status follows the order

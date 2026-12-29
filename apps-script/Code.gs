@@ -587,6 +587,12 @@ function getSheet_() {
 const REKAP_SHEET_NAME = 'Rekap';
 const REKAP_ALL = 'Semua';
 
+// What Ori (the shirt maker) is paid per shirt, in Rupiah, before shipping. Same price for every design.
+const MAKER_PRICES = {
+  Katun: { Pendek: 90000, Panjang: 100000 },
+  Jersey: { Pendek: 100000, Panjang: 110000 },
+};
+
 function colLetter_(n) {
   let s = '';
   while (n > 0) {
@@ -628,7 +634,7 @@ function setupRekap() {
 
   const header = orders.getRange(1, 1, 1, orders.getLastColumn()).getValues()[0];
   const rng = {};
-  ['Batch', 'Bahan', 'Desain', 'Ukuran', 'Lengan', 'Jumlah'].forEach(h => {
+  ['Batch', 'Bahan', 'Desain', 'Ukuran', 'Lengan', 'Jumlah', 'Ongkir'].forEach(h => {
     const i = header.indexOf(h);
     if (i < 0) throw new Error('Kolom "' + h + '" tidak ditemukan di sheet ' + SHEET_NAME);
     const c = colLetter_(i + 1);
@@ -704,6 +710,38 @@ function setupRekap() {
   sheet.getRange(r + 1, 1, summary.length, 1).setValues(summary.map(s => [s[0]]));
   sheet.getRange(r + 1, 4, summary.length, 1).setFormulas(summary.map(s => [s[1]]));
   sheet.getRange(r + summary.length, 1, 1, 4).setFontWeight('bold');
+
+  // Payment to Ori: shirts per material and sleeve (taken from the table, so the Batch filter applies),
+  // times her price, plus all shipping costs.
+  const p = r + summary.length + 2;
+  sheet.getRange(p, 1).setValue('Pembayaran ke Ori (Rp)').setFontWeight('bold');
+  sheet.getRange(p + 1, 1, 1, 5).setValues([['Bahan', 'Lengan', 'Harga / pc', 'Jumlah pc', 'Subtotal']])
+    .setBackground('#5b21b6').setFontColor('#ffffff').setFontWeight('bold').setHorizontalAlignment('center');
+  const payOptions = [];
+  Object.keys(MAKER_PRICES).forEach(b => Object.keys(LENGAN_SURCHARGE).forEach(l => payOptions.push([b, l, MAKER_PRICES[b][l]])));
+  const payFirst = p + 2;
+  const payLast = payFirst + payOptions.length - 1;
+  const subRow = payLast + 1;
+  const ongkirRow = payLast + 2;
+  const grandRow = payLast + 3;
+  sheet.getRange(payFirst, 1, payOptions.length, 3).setValues(payOptions);
+  sheet.getRange(payFirst, 4, payOptions.length, 2).setFormulas(payOptions.map((_, i) => {
+    const q = payFirst + i;
+    return [
+      '=SUMIFS($' + totalL + '$' + first + ':$' + totalL + '$' + last + ',$A$' + first + ':$A$' + last + ',$A' + q + ',$C$' + first + ':$C$' + last + ',$B' + q + ')',
+      '=C' + q + '*D' + q,
+    ];
+  }));
+  sheet.getRange(subRow, 1).setValue('Subtotal kaos');
+  sheet.getRange(subRow, 4, 1, 2).setFormulas([['=SUM(D' + payFirst + ':D' + payLast + ')', '=SUM(E' + payFirst + ':E' + payLast + ')']]);
+  sheet.getRange(ongkirRow, 1).setValue('Ongkos kirim (semua order)');
+  sheet.getRange(ongkirRow, 5).setFormula('=IF($B$2="' + REKAP_ALL + '",SUM(' + rng['Ongkir'] + '),SUMIFS(' + rng['Ongkir'] + ',' + rng['Batch'] + ',$B$2))');
+  sheet.getRange(grandRow, 1).setValue('Total dibayarkan ke Ori');
+  sheet.getRange(grandRow, 5).setFormula('=E' + subRow + '+E' + ongkirRow);
+  sheet.getRange(subRow, 1, 1, 5).setFontWeight('bold');
+  sheet.getRange(grandRow, 1, 1, 5).setFontWeight('bold').setBackground('#ede9fe');
+  sheet.getRange(payFirst, 3, grandRow - payFirst + 1, 3).setNumberFormat('#,##0').setHorizontalAlignment('right');
+  sheet.getRange(payFirst, 4, payOptions.length + 1, 1).setHorizontalAlignment('center');
 
   // Looks
   sheet.getRange(first, 4, options.length + 1, SIZES.length + 1).setNumberFormat('0;-0;"-"').setHorizontalAlignment('center');
